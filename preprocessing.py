@@ -2,12 +2,12 @@ import os
 import json
 import pandas as pd
 import numpy as np
-from sklearn.preprocessing import MinMaxScaler
 
 # Configuration
 DATA_DIR = 'pmdata'
 OUTPUT_FILE = 'processed_data.csv'
 EXCLUDED_PARTICIPANTS = ['p12']
+TARGET = 'overall_score'  # Fitbit sleep score (0-100)
 
 def load_demographics(filepath):
     """Loads participant demographics from the overview CSV file."""
@@ -104,6 +104,8 @@ def process_participant(p_id, p_dir):
             # or we might need to calculate efficiency from sleep.json.
             # Let's try to keep all numeric columns for now.
             sleep = sleep.select_dtypes(include=[np.number])
+            # A row ID, not a measurement.
+            sleep = sleep.drop(columns='sleep_log_entry_id', errors='ignore')
     else:
         sleep = pd.DataFrame()
 
@@ -139,7 +141,7 @@ def process_participant(p_id, p_dir):
         return pd.DataFrame()
 
     # Merge all daily fitbit data
-    fitbit_daily = pd.concat(daily_dfs, axis=1)
+    fitbit_daily = pd.concat(daily_dfs, axis=1, sort=True)
     
     # --- PMSYS Data ---
     pmsys_dir = os.path.join(p_dir, 'pmsys')
@@ -148,21 +150,23 @@ def process_participant(p_id, p_dir):
     if not wellness.empty:
         # Resample to daily (though usually it is daily)
         wellness_daily = wellness.resample('D').mean(numeric_only=True)
-        
-        # Ensure index names match for join
-        fitbit_daily.index.name = 'date'
-        wellness_daily.index.name = 'date'
-        
-        print(f"Fitbit Index: {fitbit_daily.index.name}, Type: {type(fitbit_daily.index)}")
-        print(f"Wellness Index: {wellness_daily.index.name}, Type: {type(wellness_daily.index)}")
-        
-        # Merge with Fitbit using pd.merge for robustness
         full_daily = pd.merge(fitbit_daily, wellness_daily, left_index=True, right_index=True, how='outer')
     else:
         full_daily = fitbit_daily
-        
+
+    if TARGET not in full_daily.columns:
+        return pd.DataFrame()
+
+    # Fill gaps from the same participant's earlier days only, and never invent
+    # a target: days without a real sleep score are dropped.
+    full_daily = full_daily.sort_index()
+    features = full_daily.columns.drop(TARGET)
+    full_daily[features] = full_daily[features].ffill()
+    full_daily = full_daily.dropna(subset=[TARGET])
+
+    full_daily.index.name = 'date'
     full_daily['participant_id'] = p_id
-    return full_daily
+    return full_daily.reset_index()
 
 def main():
     print("Starting preprocessing...")
@@ -187,7 +191,7 @@ def main():
     all_data = []
     
     # 2. Iterate Participants
-    participants = [d for d in os.listdir(DATA_DIR) if os.path.isdir(os.path.join(DATA_DIR, d)) and d.startswith('p')]
+    participants = [d for d in sorted(os.listdir(DATA_DIR)) if os.path.isdir(os.path.join(DATA_DIR, d)) and d.startswith('p')]
     
     for p in participants:
         if p in EXCLUDED_PARTICIPANTS:
@@ -204,7 +208,7 @@ def main():
         return
 
     # 3. Concatenate all
-    final_df = pd.concat(all_data)
+    final_df = pd.concat(all_data, ignore_index=True)
     
     # 4. Merge Demographics
     if not demographics.empty:
@@ -218,33 +222,22 @@ def main():
             final_df = pd.merge(final_df, demographics, on='participant_id', how='left')
             
     # 5. Feature Engineering
-    # - Handle missing values
-    final_df = final_df.fillna(method='ffill').fillna(0) 
-    
     # - One-Hot Encoding for categorical columns (e.g. Gender)
-    # Identify categorical columns (excluding participant_id, date)
-    cat_cols = final_df.select_dtypes(include=['object', 'category']).columns
-    cat_cols = [c for c in cat_cols if c not in ['participant_id', 'date', 'timestamp']]
-    
+    cat_cols = [c for c in final_df.select_dtypes(exclude=[np.number, 'datetime']).columns
+                if c != 'participant_id']
     if cat_cols:
         print(f"One-Hot Encoding columns: {cat_cols}")
-        final_df = pd.get_dummies(final_df, columns=cat_cols)
-    
-    # - Normalization
-    # Select numeric columns (excluding date, participant_id)
-    # We should exclude 'sleep_quality' from scaling? 
-    # The requirement says "Min-Max normalization... scale ALL data to [0, 1]".
-    # So yes, scale everything.
-    
+        final_df = pd.get_dummies(final_df, columns=cat_cols, dtype=int)
+
+    # - Values still missing have no earlier reading to copy
     numeric_cols = final_df.select_dtypes(include=[np.number]).columns
-    # Exclude participant_id if it somehow became numeric (unlikely with 'p01')
-    
-    print(f"Normalizing {len(numeric_cols)} columns...")
-    scaler = MinMaxScaler()
-    final_df[numeric_cols] = scaler.fit_transform(final_df[numeric_cols])
-    
+    final_df[numeric_cols] = final_df[numeric_cols].fillna(0)
+
+    # No scaling here: train.py fits the scaler on each fold's training
+    # participants, so the test participant never influences it.
+
     # 6. Save
-    final_df.to_csv(OUTPUT_FILE)
+    final_df.to_csv(OUTPUT_FILE, index=False)
     print(f"Saved processed data to {OUTPUT_FILE}")
     print(f"Shape: {final_df.shape}")
     print(f"Columns: {final_df.columns.tolist()}")

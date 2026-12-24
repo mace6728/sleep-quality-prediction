@@ -7,15 +7,23 @@
 - `train.py`: 主要訓練腳本，包含資料處理、模型訓練與評估流程。
 - `model.py`: 定義 `PerSQ` 模型架構 (基於 LSTM)。
 - `data_loader.py`: 負責讀取與初步處理 CSV 資料。
-- `preprocessing.py`: 用於將原始 PMData 資料集轉換為 `processed_data.csv`。
+- `preprocessing.py`: 用於將原始 PMData 資料集轉換為 `processed_data.csv`（不做正規化）。
+- `feedback.py`: 用 Apriori 找出高睡眠品質的生活模式並產生建議。
+- `test_pipeline.py`: 用假資料跑完整流程的測試。
 
 ## 環境設定
 
 請確保已安裝以下 Python 套件：
 
 ```bash
-pip install numpy pandas torch scikit-learn mlxtend
+pip install -r requirements.txt
 ```
+
+## 資料集
+
+使用 [PMData](https://datasets.simula.no/pmdata/) 資料集（16 位參與者的 Fitbit 與自填健康紀錄），本 repo 不包含資料。下載後解壓縮成專案根目錄下的 `pmdata/`（內含 `p01` 到 `p16`），結構說明見 [pmdata_analysis.md](pmdata_analysis.md)。
+
+預測目標是 Fitbit 的睡眠分數 `overall_score`。`p12` 不列入分析。
 
 ## 訓練流程詳解 (Step-by-Step)
 
@@ -41,7 +49,7 @@ pip install numpy pandas torch scikit-learn mlxtend
 
 ### 4. 滑動視窗 (Sliding Window)
 - 為了讓 LSTM 學習時間序列特徵，我們將資料轉換為視窗序列。
-- 預設視窗大小 (`WINDOW_SIZE`) 為 3 天。即利用前 3 天的數據來預測第 3 天（當天）的睡眠品質。
+- 預設視窗大小 (`WINDOW_SIZE`) 為 3 天。即利用前 3 筆紀錄來預測下一筆（第 4 筆）的睡眠品質。沒有睡眠分數的日子會被略過，因此相鄰的紀錄不一定是連續的日期。
 - **重要**：視窗化是針對每位使用者 **獨立進行** 的，不會跨越使用者邊界。
 
 ### 5. 模型架構 (Model Architecture)
@@ -85,7 +93,15 @@ pip install numpy pandas torch scikit-learn mlxtend
 在專案根目錄下執行：
 
 ```bash
-python train.py
+python preprocessing.py   # pmdata/ -> processed_data.csv
+python train.py           # LOOCV 訓練與評估
+```
+
+測試使用自動產生的假資料，不需要下載 PMData：
+
+```bash
+pip install pytest
+pytest
 ```
 
 若使用虛擬環境，請先啟動：

@@ -26,17 +26,13 @@ class FeedbackSystem:
             self.thresholds[col] = (low_th, high_th)
             
         # 2. Discretize Data
+        sq_low_th = df[target_col].quantile(0.33)
+        sq_high_th = df[target_col].quantile(0.66)
         discretized_data = []
         for _, row in df.iterrows():
             discretized_row = self._discretize_row(row)
             # Add SQ level
             sq_val = row[target_col]
-            # Define SQ groups based on paper or distribution
-            # Paper: Low (251), Normal (998), High (322) -> roughly bottom 16%, top 20%?
-            # Let's use simple terciles for SQ too for robustness
-            sq_low_th = df[target_col].quantile(0.33)
-            sq_high_th = df[target_col].quantile(0.66)
-            
             if sq_val <= sq_low_th:
                 sq_level = 'Low'
             elif sq_val <= sq_high_th:
@@ -105,15 +101,6 @@ class FeedbackSystem:
         """
         Generates feedback for a user based on their data and predicted SQ.
         """
-        # Determine predicted SQ level
-        # We need the SQ thresholds from fit. 
-        # Ideally we should store them. Let's assume we can access them or re-estimate.
-        # For simplicity, let's just assume if it's "Low" relative to general population.
-        # But wait, we don't have the population distribution here.
-        # Let's pass the thresholds or store them in __init__.
-        # I'll update fit to store SQ thresholds.
-        
-        # Actually, let's just use the discretized row to see what the current state is.
         current_items = self._discretize_row(row)
         current_set = set(current_items.values())
         
